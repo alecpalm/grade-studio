@@ -685,7 +685,7 @@ if (typeof document !== 'undefined') (() => {
       svg += `<circle cx="${x(s.total) + offset}" cy="${y(s.grade)}" r="${hot ? 6.5 : 5.5}" fill="${gradeColor(s.grade)}" stroke="${hot ? 'var(--fg)' : 'var(--card)'}" stroke-width="${hot ? 2.5 : 1.5}" data-o="${s.order}" style="cursor:grab;touch-action:none" aria-label="${escapeHtml(s.id)}, ${s.total} points, ${GRADES[s.grade].letter}"></circle>`;
     });
     $('#cw').style.position = 'relative';
-    $('#cw').innerHTML = `<div id="tip" role="tooltip" hidden style="position:absolute;z-index:2;pointer-events:none;min-width:170px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);box-shadow:0 6px 20px #0002;font-size:13px;line-height:1.45"></div><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Grade ladder">${svg}<text x="${left + 12}" y="${height - 8}">${low}</text><text x="${(left + width) / 2}" y="${height - 8}" text-anchor="middle">Total points</text><text x="${width - 12}" y="${height - 8}" text-anchor="end">${sorted[0].total}</text></svg>`;
+    $('#cw').innerHTML = `<div id="tip" role="tooltip" hidden style="position:absolute;z-index:2;pointer-events:none;min-width:170px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);box-shadow:0 6px 20px #0002;font-size:13px;line-height:1.45"></div><svg viewBox="0 0 ${width} ${height}" style="width:100%;height:auto" role="img" aria-label="Grade ladder">${svg}<text x="${left + 12}" y="${height - 8}">${low}</text><text x="${(left + width) / 2}" y="${height - 8}" text-anchor="middle">Total points</text><text x="${width - 12}" y="${height - 8}" text-anchor="end">${sorted[0].total}</text></svg>`;
   }
 
   /** The bar chart: one bar per grade, as tall as the number of students with that grade. */
@@ -707,7 +707,7 @@ if (typeof document !== 'undefined') (() => {
         `<text x="${x + slot * 0.35}" y="${height - 10}" text-anchor="middle">${GRADES[g].letter}</text>`;
     }
     $('#cw').style.position = 'relative';
-    $('#cw').innerHTML = `<div id="tip" role="tooltip" hidden style="position:absolute;z-index:2;pointer-events:none;min-width:170px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);box-shadow:0 6px 20px #0002;font-size:13px;line-height:1.45"></div><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Students per grade">${svg}</svg>`;
+    $('#cw').innerHTML = `<div id="tip" role="tooltip" hidden style="position:absolute;z-index:2;pointer-events:none;min-width:170px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);box-shadow:0 6px 20px #0002;font-size:13px;line-height:1.45"></div><svg viewBox="0 0 ${width} ${height}" style="width:100%;height:auto" role="img" aria-label="Students per grade">${svg}</svg>`;
   }
 
   // ---- Showing, hiding and errors ----
@@ -871,7 +871,9 @@ if (typeof document !== 'undefined') (() => {
     drag = null;
     hideTip();
     if (!moving) return;
+    // The browser may send a click right after this pointerup; ignore that one click only.
     dragged = true;
+    setTimeout(() => { dragged = false; }, 0);
     if (grade !== undefined && grade !== student.grade) setGradeByHand(student, grade);
     else render();
   };
@@ -879,11 +881,11 @@ if (typeof document !== 'undefined') (() => {
   $('#cw').addEventListener('pointercancel', endDrag);
 
   // Redraw the chart when its width changes (the Canvas panel can open narrow and widen later).
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(() => {
-      if (state.students.length && !drag && Math.abs($('#cw').clientWidth - drawnWidth) > 24) render();
-    }).observe($('#cw'));
-  }
+  const redrawIfResized = () => {
+    if (state.students.length && !drag && Math.abs($('#cw').clientWidth - drawnWidth) > 24) render();
+  };
+  window.addEventListener('resize', redrawIfResized);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(redrawIfResized).observe($('#cw'));
   $('#ctype').onclick = (e) => { if (e.target.dataset.t) { chartType = e.target.dataset.t; render(); } };
 
   // ---- Controls ----
