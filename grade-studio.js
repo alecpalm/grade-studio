@@ -275,7 +275,7 @@ const GradeStudioEngine = (() => {
   /**
    * Error codes shown to professors, for support: GS-101 Gemini couldn't make the app, GS-102 a spreadsheet
    * couldn't be read, GS-201 the grading code couldn't load, GS-202 the scores failed their fingerprint check,
-   * GS-203 the engine failed its self-test.
+   * GS-203 the engine failed its self-test, GS-204 scores typed in the chat failed their fingerprint check.
    *
    * Runs the engine on a fixed class and checks the result. If this ever
    * fails, the page refuses to draft grades.
@@ -429,13 +429,18 @@ const GradeStudioInput = (() => {
    * The skill's Python prints the same fingerprint, so a changed score, ID or
    * missing row is caught before anything is drafted.
    */
+  /** Typed score lines with spacing evened out (trimmed, runs of spaces or tabs as one space, no blank lines). */
+  function typedKey(text) {
+    return String(text).split(/\r?\n/).map((l) => l.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
+  }
+
   function fingerprint(text) {
     let h = 2166136261;
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
     return (h >>> 0).toString(16);
   }
 
-  return { parseTable, readPaste, findHeader, findColumn, readScores, fingerprint };
+  return { parseTable, readPaste, findHeader, findColumn, readScores, fingerprint, typedKey };
 })();
 
 if (typeof module !== 'undefined') module.exports = { ...GradeStudioEngine, ...GradeStudioInput };
@@ -446,7 +451,7 @@ if (typeof module !== 'undefined') module.exports = { ...GradeStudioEngine, ...G
 
 if (typeof document !== 'undefined') (() => {
   const { GRADES, DEFAULT_SETTINGS, points, byScore, averagePoints, groupStudents, draftGrades, findFlags, selfTest } = GradeStudioEngine;
-  const { readPaste, readScores, fingerprint } = GradeStudioInput;
+  const { readPaste, readScores, fingerprint, typedKey } = GradeStudioInput;
   const $ = (selector) => document.querySelector(selector);
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const gradeColor = (i) => 'var(--g' + 'AAABBBCCCDDDF'[i] + ')'; // A/B/C/D/F colors set in the page's styles
@@ -991,10 +996,14 @@ if (typeof document !== 'undefined') (() => {
       }
       return loadClass([['Exam ID', 'Total'], ...data.map((r) => [String(r[0]), String(r[1])])], 'Your class');
     }
-    // Scores the professor typed in the chat: Gemini copies their lines into TYPED as written, and
-    // they are read here exactly like a paste. The professor checks the count and total at the top.
+    // Scores the professor typed in the chat: the skill's Python prints them into TYPED with their
+    // fingerprint (TSUM), and they are read here exactly like a paste. The fingerprint ignores
+    // spacing only, so a changed ID or score is caught. Scores pasted into the app's own box skip this.
     const typed = typeof TYPED !== 'undefined' ? String(TYPED).trim() : '';
     if (typed) {
+      if (typeof TSUM === 'undefined' || fingerprint(typedKey(typed)) !== TSUM) {
+        return showProblems(["Some typed scores didn't come through correctly, so nothing is shown. Please paste your scores here, or ask Gemini to open Grade Studio again. (Error GS-204)"]);
+      }
       $('#paste').value = typed;
       return loadClass(readPaste(typed), 'Typed in chat');
     }

@@ -78,7 +78,7 @@ A total of 0 gets a warning.
 
 The Gemini skill loads this file from jsDelivr, pinned to one commit, with a [Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) hash. If the file is changed, or the hash doesn't match, the browser refuses to run it.
 
-When Gemini fills in a class, it also adds a fingerprint of the scores, computed in Python. Grade Studio checks the fingerprint before drafting, so a changed score, a changed ID or a dropped row is caught.
+When Gemini fills in a class, it also adds a fingerprint of the scores, computed in Python. Grade Studio checks the fingerprint before drafting, so a changed score, a changed ID or a dropped row is caught. Scores the professor types in the chat get the same check: the skill's Python prints them with their own fingerprint (spacing ignored), and a mismatch shows error GS-204 instead of a draft. Scores pasted into Grade Studio's own box aren't copied by Gemini, so they skip it.
 
 You can check the hash yourself:
 
