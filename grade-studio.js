@@ -462,7 +462,7 @@ if (typeof document !== 'undefined') (() => {
 <main>
   <div class="ph">
     <div><h1 id="title">Grade Studio</h1><p id="meta" class="mf">Draft letter grades under the Lewis &amp; Clark maximum grade average.</p></div>
-    <div id="top" class="row hide"><button id="reset" class="btn" title="Back to the default settings and a fresh draft">Reset</button><button id="export" class="btn pri">Export CSV</button></div>
+    <div id="top" class="row hide"><button id="undo" class="btn hide" title="Undo your last grade change">Undo</button><button id="reset" class="btn" title="Back to the default settings and a fresh draft">Reset</button><button id="export" class="btn pri">Export CSV</button></div>
   </div>
 
   <div id="errs" class="card note hide"><b>Grade Studio can't draft these grades yet</b><ul id="msg"></ul><button id="again" class="btn">Try again</button></div>
@@ -579,8 +579,33 @@ if (typeof document !== 'undefined') (() => {
 
   const showEditNote = (text) => { $('#edits').textContent = text; };
 
+  /**
+   * Why students share a grade: for each student in a group of two or more, a short reason
+   * ("tied at 88" or "within 1 pt") and the group's size. Used in the Roster, the hover card and the edit note.
+   */
+  function groupReasons() {
+    const reasons = new Map();
+    for (const group of groupStudents(state.students, settings())) {
+      if (group.students.length < 2) continue;
+      const totals = group.students.map((s) => s.total);
+      const tied = totals.every((t) => t === totals[0]);
+      const reason = tied ? `tied at ${totals[0]}` : `scores ${Math.min(...totals)} to ${Math.max(...totals)}, within ${state.closeScoreGap} pt${state.closeScoreGap === 1 ? '' : 's'}`;
+      for (const s of group.students) reasons.set(s.order, { reason, size: group.students.length, tied });
+    }
+    return reasons;
+  }
+
+  // Undo for hand edits (Roster menus and dragging dots). Changing a setting redrafts and clears it.
+  let undoStack = [];
+  const pushUndo = () => {
+    undoStack.push({ grades: state.students.map((s) => s.grade), handEdited: state.handEdited, note: $('#edits').textContent });
+    $('#undo').classList.remove('hide');
+  };
+  const clearUndo = () => { undoStack = []; $('#undo').classList.add('hide'); };
+
   /** Redrafts all grades from the settings. Hand edits are replaced, and the professor is told. */
   function redraft() {
+    clearUndo();
     if (state.handEdited) {
       state.handEdited = false;
       showEditNote('Settings changed, so your hand edits were replaced.');
@@ -641,12 +666,20 @@ if (typeof document !== 'undefined') (() => {
     $('#counts').innerHTML = GRADES.map(({ letter }, i) =>
       `<div class="${counts[i] ? '' : 'z'}"><i style="background:${gradeColor(i)}"></i><b>${counts[i]}</b>${letter}</div>`).join('');
 
-    $('#rows').innerHTML = sorted.map((s) => {
+    // Each student's row, with a line between grades showing where the cutoff fell and the score gap there.
+    const reasons = groupReasons();
+    $('#rows').innerHTML = sorted.map((s, i) => {
       const isSet = Object.prototype.hasOwnProperty.call(state.setGrades, s.id);
+      const group = reasons.get(s.order);
       const flag = flags.get(s.order) || (isSet ? ['Grade set by request', false] : null);
       const options = GRADES.map(({ letter, points: p }, i) => `<option value="${i}"${i == s.grade ? ' selected' : ''}>${letter} (${p.toFixed(2)})</option>`).join('');
-      const badge = flag ? `<span class="flag${flag[1] ? '' : ' soft'}">${flag[0]}</span>` : '';
-      return `<tr data-o="${s.order}"><td>${escapeHtml(s.id)}</td><td class="num">${s.total}</td><td><select style="--c:${gradeColor(s.grade)}" data-o="${s.order}" aria-label="Grade for ${escapeHtml(s.id)}">${options}</select>${badge}</td></tr>`;
+      const badge = (flag ? `<span class="flag${flag[1] ? '' : ' soft'}">${escapeHtml(flag[0])}</span> ` : '') +
+        (group && !group.tied ? `<span class="flag soft">Kept together: ${escapeHtml(group.reason)}</span>` : '');
+      const above = sorted[i - 1];
+      const cutoff = above && above.grade !== s.grade
+        ? `<tr class="cut"><td colspan="3" style="padding:2px 12px;font-size:12px;color:var(--mf);background:var(--mu)">Cutoff ${GRADES[above.grade].letter} / ${GRADES[s.grade].letter}: ${above.total} to ${s.total} (${+(above.total - s.total).toFixed(2)}-pt gap)</td></tr>`
+        : '';
+      return `${cutoff}<tr data-o="${s.order}"><td>${escapeHtml(s.id)}</td><td class="num">${s.total}</td><td><select style="--c:${gradeColor(s.grade)}" data-o="${s.order}" aria-label="Grade for ${escapeHtml(s.id)}">${options}</select>${badge}</td></tr>`;
     }).join('');
   }
 
@@ -767,10 +800,15 @@ if (typeof document !== 'undefined') (() => {
     const rank = 1 + state.students.filter((s) => s.total > student.total).length;
     const tied = state.students.filter((s) => s.total === student.total).length > 1;
     const { letter, points: p } = GRADES[student.grade];
+    const group = groupReasons().get(student.order);
+    const sorted = byScore(state.students);
+    const below = sorted.find((s) => s.total < student.total && s.grade !== student.grade);
     const tip = $('#tip');
     tip.innerHTML = `<b style="font-size:14px">${escapeHtml(student.id)}</b><br>` +
       `${student.total} points · rank ${rank}${tied ? ' (tied)' : ''} of ${state.students.length}<br>` +
       `Grade <b>${letter}</b> (${p.toFixed(2)})` +
+      (group ? `<br>Grouped with ${group.size - 1} other${group.size > 2 ? 's' : ''}: ${escapeHtml(group.reason)}` : '') +
+      (below ? `<br><span style="color:var(--mf)">Next grade down (${GRADES[below.grade].letter}) starts at ${below.total}</span>` : '') +
       (flag ? `<br><span style="color:${flag[1] ? 'var(--wa)' : 'var(--mf)'}">${escapeHtml(flag[0])}</span>` : '');
     tip.hidden = false;
     const box = $('#cw').getBoundingClientRect();
@@ -826,9 +864,13 @@ if (typeof document !== 'undefined') (() => {
   /** Sets a student's grade by hand. Everyone grouped with them (for example, tied) changes too. */
   function setGradeByHand(student, grade) {
     const group = groupStudents(state.students, settings()).find((g) => g.students.includes(student));
-    for (const s of group ? group.students : [student]) s.grade = grade;
+    const moved = group ? group.students : [student];
+    const reason = groupReasons().get(student.order);
+    pushUndo();
+    for (const s of moved) s.grade = grade;
     state.handEdited = true;
-    showEditNote('Hand edits stay until you change a setting.');
+    showEditNote((moved.length > 1 ? `Changed ${moved.length} students together to ${GRADES[grade].letter} (${reason.reason}). Turn off "Keep ties together" or "Keep close scores together" to change one at a time. ` : `Changed ${student.id} to ${GRADES[grade].letter}. `) +
+      'Hand edits stay until you change a setting. Undo goes back one change.');
     render();
   }
 
@@ -897,6 +939,15 @@ if (typeof document !== 'undefined') (() => {
   $('#again').onclick = newScores;
   // Reset: back to the default settings (3.30, ties together, full grade range, no fixed grades) and a fresh draft.
   // The scores stay loaded. Requests made in Gemini are dropped too; ask Gemini again to bring them back.
+  $('#undo').onclick = () => {
+    const last = undoStack.pop();
+    if (!last) return;
+    state.students.forEach((s, i) => { s.grade = last.grades[i]; });
+    state.handEdited = last.handEdited;
+    showEditNote(last.note);
+    if (!undoStack.length) $('#undo').classList.add('hide');
+    render();
+  };
   $('#reset').onclick = () => {
     Object.assign(state, DEFAULT_SETTINGS, { setGrades: {}, gradeLimits: {}, handEdited: false });
     PAGE.asked = [];
