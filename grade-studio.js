@@ -468,8 +468,9 @@ if (typeof document !== 'undefined') (() => {
   <div id="errs" class="card note hide"><b>Grade Studio can't draft these grades yet</b><ul id="msg"></ul><button id="again" class="btn">Try again</button></div>
 
   <section id="load" class="card hide">
-    <p class="ct">Paste exam scores</p>
-    <p class="mf">In your spreadsheet, select the Exam ID and Total columns with their headers, copy, and paste here. Or type one exam ID and total per line. Anonymous exam numbers only. Scores stay in this window.</p>
+    <p class="ct">Add your exam scores</p>
+    <p>Upload a spreadsheet: drag the file into Gemini's message box (or use the + button there) and send it. Or paste your scores here.</p>
+    <p class="mf">To paste: in your spreadsheet, select the Exam ID and Total columns with their headers, copy, and paste below. Or type one exam ID and total per line. Anonymous exam numbers only. Pasted scores stay in this window.</p>
     <textarea id="paste" aria-label="Pasted rows" placeholder="Exam ID&#9;Total&#10;2001&#9;118.5"></textarea>
     <button id="usePaste" class="btn pri">Draft grades</button>
   </section>
@@ -484,8 +485,8 @@ if (typeof document !== 'undefined') (() => {
         <div class="row mf" style="justify-content:space-between;margin:0;flex-wrap:nowrap"><span>2.00</span><span>4.00</span></div>
         <p id="note" class="note"></p>
       </div>
-      <div><label class="row" style="justify-content:space-between"><b>Keep ties together</b><input id="ties" class="sw" type="checkbox"></label><p class="mf">Same total, same grade.</p></div>
-      <div><b>Keep close scores together</b><div class="row" style="margin-top:8px"><input id="gap" type="number" min="0" max="20" step=".5" style="width:70px" aria-label="Points"><span class="mf" style="margin:0">points (0 is off)</span></div></div>
+      <div><label class="row" style="justify-content:space-between"><b>Keep ties together</b><input id="ties" class="sw" type="checkbox" aria-label="Keep ties together"></label><p class="mf">Same total, same grade.</p></div>
+      <div><label class="row" style="justify-content:space-between"><b>Keep close scores together</b><input id="closeOn" class="sw" type="checkbox" aria-label="Keep close scores together"></label><div id="gapRow" class="row" style="margin-top:8px"><span class="mf" style="margin:0">Within</span><input id="gap" type="number" min="0.5" max="20" step=".5" style="width:70px" aria-label="Points"><span class="mf" style="margin:0">points</span></div><p id="gapOff" class="mf">Off.</p></div>
       <div><b>Grade range</b><div class="row" style="margin-top:8px"><select id="hi" aria-label="Highest grade"></select><span class="mf" style="margin:0">to</span><select id="lo" aria-label="Lowest grade"></select></div></div>
     </div>
     <p id="asked" class="mf"></p>
@@ -570,6 +571,9 @@ if (typeof document !== 'undefined') (() => {
   });
   const START_TEXT = $('#meta').textContent;
   let sliderTimer = null;
+  let chartRows = null; // grade rows in the dot chart, for dragging: { best, worst, rowHeight }
+  let drawnWidth = 0; // chart width last drawn, to redraw when the window is resized
+  let lastGap = 1; // points used when "Keep close scores together" is switched on
   if (PAGE.course) $('#title').textContent = 'Grade Studio · ' + PAGE.course;
   let chartType = PAGE.chart || 'dots'; // 'dots' (one dot per student) or 'bars' (students per grade)
 
@@ -613,7 +617,10 @@ if (typeof document !== 'undefined') (() => {
     $('#sl').style.setProperty('--p', Math.min(100, Math.max(0, (state.maxAverage - 2) * 50)) + '%');
     $('#capn').value = state.maxAverage.toFixed(2);
     $('#ties').checked = state.keepTiesTogether;
-    $('#gap').value = state.closeScoreGap;
+    $('#closeOn').checked = state.closeScoreGap > 0;
+    $('#gapRow').classList.toggle('hide', !(state.closeScoreGap > 0));
+    $('#gapOff').classList.toggle('hide', state.closeScoreGap > 0);
+    $('#gap').value = state.closeScoreGap || lastGap;
     document.querySelectorAll('#pre button').forEach((b) => b.classList.toggle('on', Math.abs(b.dataset.c - state.maxAverage) < 0.005));
     $('#note').textContent = state.maxAverage > 3.5 + 1e-9 ? 'Above the 3.50 ceiling: going over needs approval from the Associate Dean.' : '';
     const gradeOptions = (selected) => GRADES.map(({ letter }, i) => `<option value="${i}"${i == selected ? ' selected' : ''}>${letter}</option>`).join('');
@@ -627,9 +634,10 @@ if (typeof document !== 'undefined') (() => {
     $('#askwarn').textContent = (ignoredText + missingText).trim();
 
     document.querySelectorAll('#ctype button').forEach((b) => b.classList.toggle('on', b.dataset.t === chartType));
-    $('#cap').textContent = chartType === 'bars' ? 'Students per grade; hover a bar for details.' : 'Each dot is a student; ringed dots need review.';
+    $('#cap').textContent = chartType === 'bars' ? 'Students per grade; hover a bar for details.' : 'Each dot is a student; ringed dots need review. Click a dot to find it in the Roster, or drag it up or down to change the grade.';
     $('#counts').classList.toggle('hide', chartType === 'bars');
     chartType === 'bars' ? drawBars() : drawChart(flags);
+    drawnWidth = $('#cw').clientWidth;
     $('#counts').innerHTML = GRADES.map(({ letter }, i) =>
       `<div class="${counts[i] ? '' : 'z'}"><i style="background:${gradeColor(i)}"></i><b>${counts[i]}</b>${letter}</div>`).join('');
 
@@ -648,14 +656,16 @@ if (typeof document !== 'undefined') (() => {
     const low = sorted[sorted.length - 1].total;
     const span = sorted[0].total - low || 1;
     const grades = sorted.map((s) => s.grade);
-    const best = Math.min(...grades);
-    const worst = Math.max(...grades);
+    // One empty row above and below the grades in use, so a dot can be dragged there.
+    const best = Math.max(0, Math.min(...grades) - 1);
+    const worst = Math.min(GRADES.length - 1, Math.max(...grades) + 1);
     const width = Math.max(420, $('#cw').clientWidth || 700);
     const left = 44;
     const rowHeight = 30;
     const height = (worst - best + 1) * rowHeight + 30;
     const x = (total) => left + 12 + ((total - low) / span) * (width - left - 24);
     const y = (grade) => (grade - best) * rowHeight + rowHeight / 2;
+    chartRows = { best, worst, rowHeight };
 
     // Students with the same total and grade sit side by side instead of on top of each other.
     const key = (s) => s.total + '|' + s.grade;
@@ -672,7 +682,7 @@ if (typeof document !== 'undefined') (() => {
       const hot = flag && flag[1];
       const nth = (stackSeen[key(s)] = (stackSeen[key(s)] || 0) + 1);
       const offset = (nth - 1 - (stackSize[key(s)] - 1) / 2) * 13;
-      svg += `<circle cx="${x(s.total) + offset}" cy="${y(s.grade)}" r="${hot ? 6.5 : 5.5}" fill="${gradeColor(s.grade)}" stroke="${hot ? 'var(--fg)' : 'var(--card)'}" stroke-width="${hot ? 2.5 : 1.5}" data-o="${s.order}" style="cursor:pointer" aria-label="${escapeHtml(s.id)}, ${s.total} points, ${GRADES[s.grade].letter}"></circle>`;
+      svg += `<circle cx="${x(s.total) + offset}" cy="${y(s.grade)}" r="${hot ? 6.5 : 5.5}" fill="${gradeColor(s.grade)}" stroke="${hot ? 'var(--fg)' : 'var(--card)'}" stroke-width="${hot ? 2.5 : 1.5}" data-o="${s.order}" style="cursor:grab;touch-action:none" aria-label="${escapeHtml(s.id)}, ${s.total} points, ${GRADES[s.grade].letter}"></circle>`;
     });
     $('#cw').style.position = 'relative';
     $('#cw').innerHTML = `<div id="tip" role="tooltip" hidden style="position:absolute;z-index:2;pointer-events:none;min-width:170px;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);box-shadow:0 6px 20px #0002;font-size:13px;line-height:1.45"></div><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Grade ladder">${svg}<text x="${left + 12}" y="${height - 8}">${low}</text><text x="${(left + width) / 2}" y="${height - 8}" text-anchor="middle">Total points</text><text x="${width - 12}" y="${height - 8}" text-anchor="end">${sorted[0].total}</text></svg>`;
@@ -794,9 +804,86 @@ if (typeof document !== 'undefined') (() => {
     const dot = e.target.closest('circle[data-o]'), bar = e.target.closest('rect[data-g]');
     dot ? showTip(dot, e.clientX, e.clientY) : bar ? showBarTip(bar, e.clientX, e.clientY) : hideTip();
   };
-  $('#cw').addEventListener('mousemove', pointAt);
+  $('#cw').addEventListener('mousemove', (e) => { if (!drag) pointAt(e); });
   $('#cw').addEventListener('mouseleave', hideTip);
-  $('#cw').addEventListener('click', pointAt);
+  $('#cw').addEventListener('click', (e) => {
+    if (dragged) { dragged = false; return; }
+    pointAt(e);
+    const dot = e.target.closest('circle[data-o]');
+    if (dot) findInRoster(dot.dataset.o);
+  });
+
+  /** Scrolls the Roster to a student's row and highlights it for a moment. */
+  function findInRoster(order) {
+    const row = $(`#rows tr[data-o="${order}"]`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.style.transition = 'background .3s';
+    row.style.background = 'color-mix(in oklab, var(--pri) 22%, var(--card))';
+    setTimeout(() => { row.style.background = ''; }, 1600);
+  }
+
+  /** Sets a student's grade by hand. Everyone grouped with them (for example, tied) changes too. */
+  function setGradeByHand(student, grade) {
+    const group = groupStudents(state.students, settings()).find((g) => g.students.includes(student));
+    for (const s of group ? group.students : [student]) s.grade = grade;
+    state.handEdited = true;
+    showEditNote('Hand edits stay until you change a setting.');
+    render();
+  }
+
+  // Drag a dot up or down to another grade row. A small move still counts as a click.
+  let drag = null;
+  let dragged = false;
+  const gradeAtPointer = (svg, clientY) => {
+    const point = svg.createSVGPoint();
+    point.x = 0;
+    point.y = clientY;
+    const local = point.matrixTransform(svg.getScreenCTM().inverse());
+    const row = Math.floor(local.y / chartRows.rowHeight);
+    return Math.max(chartRows.best, Math.min(chartRows.worst, chartRows.best + row));
+  };
+  $('#cw').addEventListener('pointerdown', (e) => {
+    const dot = e.target.closest('circle[data-o]');
+    if (!dot || chartType !== 'dots' || !chartRows) return;
+    drag = { dot, startY: e.clientY, moving: false, student: state.students.find((s) => s.order == dot.dataset.o) };
+    dot.setPointerCapture(e.pointerId);
+  });
+  $('#cw').addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moving && Math.abs(e.clientY - drag.startY) < 6) return;
+    drag.moving = true;
+    const svg = drag.dot.ownerSVGElement;
+    const grade = gradeAtPointer(svg, e.clientY);
+    drag.dot.setAttribute('cy', (grade - chartRows.best) * chartRows.rowHeight + chartRows.rowHeight / 2);
+    drag.dot.setAttribute('fill', gradeColor(grade));
+    drag.grade = grade;
+    const tip = $('#tip');
+    tip.innerHTML = `<b>${escapeHtml(drag.student.id)}</b>: ${GRADES[drag.student.grade].letter} → <b>${GRADES[grade].letter}</b><br><span style="color:var(--mf)">Let go to change the grade</span>`;
+    tip.hidden = false;
+    const box = $('#cw').getBoundingClientRect();
+    tip.style.left = Math.min(Math.max(0, e.clientX - box.left + 14), box.width - tip.offsetWidth - 4) + 'px';
+    tip.style.top = Math.max(0, e.clientY - box.top - tip.offsetHeight - 12) + 'px';
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    const { moving, grade, student } = drag;
+    drag = null;
+    hideTip();
+    if (!moving) return;
+    dragged = true;
+    if (grade !== undefined && grade !== student.grade) setGradeByHand(student, grade);
+    else render();
+  };
+  $('#cw').addEventListener('pointerup', endDrag);
+  $('#cw').addEventListener('pointercancel', endDrag);
+
+  // Redraw the chart when its width changes (the Canvas panel can open narrow and widen later).
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      if (state.students.length && !drag && Math.abs($('#cw').clientWidth - drawnWidth) > 24) render();
+    }).observe($('#cw'));
+  }
   $('#ctype').onclick = (e) => { if (e.target.dataset.t) { chartType = e.target.dataset.t; render(); } };
 
   // ---- Controls ----
@@ -825,17 +912,18 @@ if (typeof document !== 'undefined') (() => {
   };
   $('#capn').onchange = (e) => { const n = parseFloat(e.target.value); isNaN(n) ? render() : setMaxAverage(n); };
   $('#ties').onchange = (e) => { state.keepTiesTogether = e.target.checked; redraft(); };
-  $('#gap').onchange = (e) => { state.closeScoreGap = Math.max(0, Math.min(20, +e.target.value || 0)); redraft(); };
+  // Keep close scores together: the switch turns it on with the last gap used (1 point at first); the box sets the gap.
+  $('#closeOn').onchange = (e) => { state.closeScoreGap = e.target.checked ? lastGap : 0; redraft(); };
+  $('#gap').onchange = (e) => {
+    state.closeScoreGap = Math.max(0, Math.min(20, +e.target.value || 0));
+    if (state.closeScoreGap > 0) lastGap = state.closeScoreGap;
+    redraft();
+  };
   $('#hi').onchange = (e) => { state.highestGrade = Math.min(+e.target.value, state.lowestGrade); redraft(); };
   $('#lo').onchange = (e) => { state.lowestGrade = Math.max(+e.target.value, state.highestGrade); redraft(); };
   // A hand edit changes the student's whole group (for example, everyone tied with them).
   $('#rows').onchange = (e) => {
-    const student = state.students.find((s) => s.order == e.target.dataset.o);
-    const group = groupStudents(state.students, settings()).find((g) => g.students.includes(student));
-    for (const s of group ? group.students : [student]) s.grade = +e.target.value;
-    state.handEdited = true;
-    showEditNote('Hand edits stay until you change a setting.');
-    render();
+    setGradeByHand(state.students.find((s) => s.order == e.target.dataset.o), +e.target.value);
   };
   $('#export').onclick = exportCsv;
 
