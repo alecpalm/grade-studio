@@ -491,7 +491,7 @@ if (typeof document !== 'undefined') (() => {
         <p id="note" class="note"></p>
       </div>
       <div><label class="row" style="justify-content:space-between"><b>Keep ties together</b><input id="ties" class="sw" type="checkbox" aria-label="Keep ties together"></label><p class="mf">Same total, same grade.</p></div>
-      <div><label class="row" style="justify-content:space-between"><b>Keep close scores together</b><input id="closeOn" class="sw" type="checkbox" aria-label="Keep close scores together"></label><div id="gapRow" class="row" style="margin-top:8px"><span class="mf" style="margin:0">Within</span><input id="gap" type="number" min="0.5" max="20" step=".5" style="width:70px" aria-label="Points"><span class="mf" style="margin:0">points</span></div><p id="gapOff" class="mf">Off.</p></div>
+      <div><label class="row" style="justify-content:space-between"><b>Keep close scores together</b><input id="closeOn" class="sw" type="checkbox" aria-label="Keep close scores together"></label><div id="gapRow" class="row" style="margin-top:8px"><span class="mf" style="margin:0">Within</span><input id="gap" type="number" min="0.5" max="20" step=".5" style="width:70px" aria-label="Points"><span id="gapUnit" class="mf" style="margin:0">points</span></div><p id="gapOff" class="mf">Off.</p></div>
       <div><b>Grade range</b><div class="row" style="margin-top:8px"><select id="hi" aria-label="Highest grade"></select><span class="mf" style="margin:0">to</span><select id="lo" aria-label="Lowest grade"></select></div></div>
     </div>
     <p id="asked" class="mf"></p>
@@ -636,9 +636,13 @@ if (typeof document !== 'undefined') (() => {
 
     $('#n').textContent = state.students.length;
     $('#rng').textContent = `Scores ${sorted[sorted.length - 1].total} to ${sorted[0].total}`;
-    $('#avg').textContent = average.toFixed(2);
+    // Over the maximum by less than 0.005 would round to the maximum itself ("3.30 / Over the 3.30 maximum"),
+    // so show as many decimals as it takes to see the difference, and say it is only slightly over.
+    let shownAverage = average.toFixed(2);
+    for (let d = 3; over && d <= 6 && +shownAverage <= state.maxAverage; d++) shownAverage = average.toFixed(d);
+    $('#avg').textContent = shownAverage;
     $('#st').className = 'card stat ' + (over ? 'over' : 'ok');
-    $('#stt').textContent = (over ? 'Over' : 'Within') + ` the ${state.maxAverage.toFixed(2)} maximum`;
+    $('#stt').textContent = (over ? (average - state.maxAverage < 0.005 ? 'Slightly over' : 'Over') : 'Within') + ` the ${state.maxAverage.toFixed(2)} maximum`;
     $('#nf').textContent = reviewCount;
     $('#nft').textContent = reviewCount ? 'Flagged in the roster' : 'Nothing flagged';
     $('#fc').className = 'card stat' + (reviewCount ? ' over' : '');
@@ -651,6 +655,7 @@ if (typeof document !== 'undefined') (() => {
     $('#gapRow').classList.toggle('hide', !(state.closeScoreGap > 0));
     $('#gapOff').classList.toggle('hide', state.closeScoreGap > 0);
     $('#gap').value = state.closeScoreGap || lastGap;
+    $('#gapUnit').textContent = +$('#gap').value === 1 ? 'point' : 'points';
     document.querySelectorAll('#pre button').forEach((b) => b.classList.toggle('on', Math.abs(b.dataset.c - state.maxAverage) < 0.005));
     $('#note').textContent = state.maxAverage > 3.5 + 1e-9 ? 'Above the 3.50 ceiling: going over needs approval from the Associate Dean.' : '';
     const gradeOptions = (selected) => GRADES.map(({ letter }, i) => `<option value="${i}"${i == selected ? ' selected' : ''}>${letter}</option>`).join('');
